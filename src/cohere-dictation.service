@@ -1,0 +1,23 @@
+[Unit]
+Description=Right Alt dictation with local Cohere Transcribe 2
+PartOf=graphical-session.target
+After=plasma-kwin_wayland.service
+StartLimitBurst=5
+StartLimitIntervalSec=90
+
+[Service]
+Type=simple
+WorkingDirectory=%h/.local/share/cohere-dictation
+ExecStart=%h/.local/share/cohere-dictation/cohere-dictation
+ExecStopPost=-/usr/bin/qdbus6 org.kde.KWin /Scripting org.kde.kwin.Scripting.unloadScript cohere-dictation
+Restart=on-failure
+RestartSec=4
+TimeoutStopSec=4
+LimitCORE=0
+Environment=OPENBLAS_NUM_THREADS=1
+Environment=OMP_NUM_THREADS=1
+UMask=0077
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+[Install]
+WantedBy=plasma-workspace-wayland.target

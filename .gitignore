@@ -1,0 +1,12 @@
+/build*/
+/dist/
+/model/
+/venv/
+.venv/
+__pycache__/
+*.pyc
+*.wav
+*.pcm
+*.onnx*
+.env*
+*.log
