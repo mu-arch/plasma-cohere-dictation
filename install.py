@@ -19,6 +19,8 @@ CONFIG = Path.home() / ".config"
 UNIT = CONFIG / "systemd/user/cohere-dictation.service"
 STATE = APP / "keyboard.json"
 MARKER = APP / ".plasma-cohere-install"
+SYSTEM_PYTHON = "/usr/bin/python3"
+TRAY_BUS = "local.CohereDictation.Controls"
 OPTION = "korean:ralt_hanja"
 MODEL_URL = (
     "https://huggingface.co/sakurasui/cohere-transcribe-2.0-sherpa-onnx-int8/"
@@ -119,6 +121,77 @@ def prepare():
     require(result.strip() == b"ready", "Model startup failed.")
 
 
+def launcher_files():
+    """Render desktop entries for the current account, including localized desktops."""
+    script = str(APP / "controls.py")
+    require(not any(c in script for c in '\n\r"\\$`%'), "Unsupported desktop launcher path.")
+    data = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
+    desktop = Path(read("xdg-user-dir", "DESKTOP"))
+    files = {}
+    for name, target in [
+        ("cohere-controls.desktop", data / "applications"),
+        ("cohere-dictation-tray.desktop", CONFIG / "autostart"),
+    ]:
+        template = (ROOT / "src" / (name + ".in")).read_text()
+        files[target / name] = template.replace("@CONTROLS@", f'"{script}"')
+    if desktop.is_absolute() and desktop != Path.home() and desktop.is_dir():
+        files[desktop / "Cohere Dictation.desktop"] = files[data / "applications/cohere-controls.desktop"]
+    return files
+
+
+def check_controls():
+    for tool in ("pactl", "xdg-user-dir", "qdbus6"):
+        require(shutil.which(tool), f"Missing command: {tool}")
+    run(SYSTEM_PYTHON, "-IB", "-c", "from PySide6 import QtDBus, QtWidgets")
+    read("pactl", "-f", "json", "list", "sources")
+    read("pactl", "get-default-source")
+    for path in launcher_files():
+        require(not path.exists() and not path.is_symlink(), f"Launcher already exists: {path}")
+
+
+def remove_controls():
+    manifest = APP / "launchers.json"
+    if not manifest.exists():
+        return
+    subprocess.run(["qdbus6", TRAY_BUS, "/Controls", TRAY_BUS + ".QuitTray"],
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    for filename, checksum in json.loads(manifest.read_text()).items():
+        path = Path(filename)
+        if path.is_file() and not path.is_symlink() and digest(path) == checksum:
+            path.unlink()
+        elif path.exists():
+            print(f"Keeping modified launcher: {path}")
+    manifest.unlink()
+    run("systemctl", "--user", "daemon-reload")
+
+
+def install_controls():
+    manifest = APP / "launchers.json"
+    require(not manifest.exists(), "Controls already installed.")
+    created = {}
+    try:
+        for path, content in launcher_files().items():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with path.open("x") as output:
+                output.write(content)
+            created[str(path)] = digest(path)
+            manifest.write_text(json.dumps(created))
+            if path.name == "Cohere Dictation.desktop":
+                path.chmod(0o700)
+        run("systemctl", "--user", "daemon-reload")
+        subprocess.Popen([SYSTEM_PYTHON, "-IB", APP / "controls.py", "--tray"],
+                         start_new_session=True, stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        for _ in range(30):
+            if TRAY_BUS in read("qdbus6").split():
+                return
+            time.sleep(0.1)
+        raise RuntimeError("The tray did not start. Check the KDE session and PySide6.")
+    except (Exception, KeyboardInterrupt):
+        remove_controls()
+        raise
+
+
 def uninstall():
     require(MARKER.is_file(), "No installation managed by this installer.")
     if UNIT.exists():
@@ -127,6 +200,7 @@ def uninstall():
         run("systemctl", "--user", "disable", "--now", UNIT.name)
         UNIT.unlink()
         run("systemctl", "--user", "daemon-reload")
+    remove_controls()
     if STATE.exists():
         try:
             run(APP / "cohere-dictation", "--unregister")
@@ -138,7 +212,7 @@ def uninstall():
 def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["install", "prepare", "uninstall"],
+    parser.add_argument("action", choices=["install", "prepare", "controls", "uninstall"],
                         default="install", nargs="?")
     action = parser.parse_args().action
     require(os.geteuid() != 0, "Run as the desktop user, without sudo.")
@@ -146,6 +220,14 @@ def main():
             "This installer expects the default ~/.config location.")
     if action == "uninstall":
         uninstall()
+        return
+    if action == "controls":
+        require(MARKER.is_file() and UNIT.is_file() and STATE.is_file(),
+                "Install dictation first. Only installer-managed installations are supported.")
+        check_controls()
+        shutil.copyfile(ROOT / "src/controls.py", APP / "controls.py")
+        install_controls()
+        print("Open Cohere Dictation from the application menu or system tray.")
         return
     require(not (UNIT.exists() or UNIT.is_symlink() or STATE.exists()),
             "A service or saved configuration already exists. No changes made.")
@@ -159,6 +241,7 @@ def main():
         require(shutil.which(tool), f"Missing command: {tool}")
     require(os.access("/dev/uinput", os.W_OK), "Your account needs write access to /dev/uinput.")
     run("systemctl", "--user", "is-active", "plasma-workspace-wayland.target")
+    check_controls()
     keyboard_changes()
     prepare()
     settings = keyboard_changes()
@@ -178,6 +261,7 @@ def main():
         require(re.search(r"key <RALT>\s*\{[^}]*Hangul_Hanja", live)
                 and not re.search(r"modifier_map Mod1[^}]*<RALT>", live),
                 "KDE did not apply the shortcut.")
+        install_controls()
     except (Exception, KeyboardInterrupt, SystemExit):
         print("Activation failed. Restoring keyboard settings.", file=sys.stderr)
         uninstall()

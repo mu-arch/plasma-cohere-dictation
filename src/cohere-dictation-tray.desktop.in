@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Cohere Dictation Tray
+Comment=Open the microphone picker from the system tray
+Exec=/usr/bin/python3 -IB @CONTROLS@ --tray
+Icon=audio-input-microphone
+Terminal=false
+StartupNotify=false

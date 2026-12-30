@@ -160,7 +160,7 @@ int main(int argc, char **argv) try {
             }
             QString text = obj.value("text").toString().simplified();
             if (text.isEmpty()) {
-                tell("No speech detected. Check the default microphone.");
+                tell("No speech detected. Check the selected microphone.");
                 continue;
             }
             text.replace(QChar(0x2018), "'")
@@ -195,7 +195,7 @@ int main(int argc, char **argv) try {
     QObject::connect(&mic, &QProcess::finished, &app, [&] {
         if (held) {
             cancel();
-            tell("Recording stopped. Check the default microphone.");
+            tell("Recording stopped. Check the selected microphone.");
         }
     });
     auto finish = [&] {
